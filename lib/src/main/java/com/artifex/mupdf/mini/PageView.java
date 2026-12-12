@@ -59,9 +59,22 @@ public class PageView extends View implements
 	protected ArrayList<ArrayList<Point>> inkList;
 	protected ArrayList<ArrayList<Point>> redoList;
 	protected ArrayList<Point> currentStroke;
+	protected boolean sentenceMode;
+	protected Paint sentencePaint;
+	protected ArrayList<SentenceMark> sentenceMarks;
+	protected ArrayList<SentenceMark> sentenceRedo;
 	protected Matrix ctm;
 	protected Matrix invCtm;
 	private Path tempPath = new Path();
+
+	public static class SentenceMark {
+		public final Quad[] quads;
+		public final int color;
+		public SentenceMark(Quad[] quads, int color) {
+			this.quads = quads;
+			this.color = color;
+		}
+	}
 
 	public PageView(Context ctx, AttributeSet atts) {
 		super(ctx, atts);
@@ -111,6 +124,12 @@ public class PageView extends View implements
 
 		inkList = new ArrayList<>();
 		redoList = new ArrayList<>();
+
+		sentencePaint = new Paint();
+		sentencePaint.setStyle(Paint.Style.FILL);
+		sentencePaint.setAntiAlias(true);
+		sentenceMarks = new ArrayList<>();
+		sentenceRedo = new ArrayList<>();
 	}
 
 	public void setActionListener(DocumentActivity l) {
@@ -261,6 +280,41 @@ public class PageView extends View implements
 		invalidate();
 	}
 
+	public void setSentenceMode(boolean mode) {
+		sentenceMode = mode;
+		if (!sentenceMode) {
+			sentenceMarks.clear();
+			sentenceRedo.clear();
+		}
+		invalidate();
+	}
+
+	public void addSentenceMark(Quad[] quads, int color) {
+		sentenceMarks.add(new SentenceMark(quads, color));
+		sentenceRedo.clear();
+		invalidate();
+	}
+
+	public void undoSentence() {
+		if (sentenceMarks.size() > 0) {
+			sentenceRedo.add(sentenceMarks.remove(sentenceMarks.size() - 1));
+			invalidate();
+		}
+	}
+
+	public void redoSentence() {
+		if (sentenceRedo.size() > 0) {
+			sentenceMarks.add(sentenceRedo.remove(sentenceRedo.size() - 1));
+			invalidate();
+		}
+	}
+
+	public SentenceMark[] getSentenceMarks() {
+		if (sentenceMarks.isEmpty())
+			return null;
+		return sentenceMarks.toArray(new SentenceMark[0]);
+	}
+
 	public void setAnnotateColor(int color) {
 		inkPaint.setColor(color);
 	}
@@ -319,6 +373,8 @@ public class PageView extends View implements
 	public void onShowPress(MotionEvent e) { }
 
 	public void onLongPress(MotionEvent e) {
+		if (sentenceMode)
+			return;
 		if (!annotateMode && actionListener != null) {
 			float x = (e.getX() - getOffsetX()) * pageScale / viewScale;
 			float y = (e.getY() - getOffsetY()) * pageScale / viewScale;
@@ -335,6 +391,14 @@ public class PageView extends View implements
 	}
 
 	public boolean onSingleTapUp(MotionEvent e) {
+		if (sentenceMode) {
+			if (actionListener != null) {
+				float x = (e.getX() - getOffsetX()) * pageScale / viewScale;
+				float y = (e.getY() - getOffsetY()) * pageScale / viewScale;
+				actionListener.onSentenceTap(x, y);
+			}
+			return true;
+		}
 		if (annotateMode) return true;
 
 		if (selectedQuads != null && actionListener != null) {
@@ -566,6 +630,27 @@ public class PageView extends View implements
 				path.close();
 				canvas.drawPath(path, selectionPaint);
 			}
+		}
+
+		if (ctm != null && !sentenceMarks.isEmpty()) {
+			canvas.save();
+			canvas.translate(x, y);
+			canvas.scale(viewScale, viewScale);
+			canvas.concat(fitzToAndroid(ctm));
+			for (SentenceMark mark : sentenceMarks) {
+				sentencePaint.setColor(mark.color);
+				sentencePaint.setAlpha(96);
+				for (Quad q : mark.quads) {
+					tempPath.rewind();
+					tempPath.moveTo(q.ul_x, q.ul_y);
+					tempPath.lineTo(q.ll_x, q.ll_y);
+					tempPath.lineTo(q.lr_x, q.lr_y);
+					tempPath.lineTo(q.ur_x, q.ur_y);
+					tempPath.close();
+					canvas.drawPath(tempPath, sentencePaint);
+				}
+			}
+			canvas.restore();
 		}
 
 		if (annotateMode && ctm != null) {

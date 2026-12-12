@@ -106,6 +106,7 @@ public class DocumentActivity extends Activity
 	protected View layoutButton;
 	protected PopupMenu layoutPopupMenu;
 	protected View annotateButton;
+	protected View sentenceButton;
 	protected View outlineButton;
 	protected View bottomBar;
 	protected View backgroundLayout;
@@ -128,6 +129,8 @@ public class DocumentActivity extends Activity
 
 	protected boolean annotateMode;
 	protected float[] annotateColor = {1, 0, 0};
+	protected boolean sentenceMode;
+	protected int sentenceAndroidColor = 0xFFFFFF00;
 	protected Quad[] currentSelectionQuads;
 	protected PopupWindow selectionPopup;
 
@@ -358,6 +361,52 @@ public class DocumentActivity extends Activity
 			}
 		});
 
+		findViewById(R.id.exit_button).setOnClickListener(new View.OnClickListener() {
+			public void onClick(View v) {
+				finishAffinity();
+			}
+		});
+
+		sentenceButton = findViewById(R.id.sentence_button);
+		sentenceButton.setOnClickListener(new View.OnClickListener() {
+			public void onClick(View v) {
+				if (annotateMode) {
+					annotateMode = false;
+					pageView.setAnnotateMode(false);
+					((ImageButton)annotateButton).setColorFilter(null);
+				}
+				if (sentenceMode) {
+					AlertDialog.Builder builder = new AlertDialog.Builder(DocumentActivity.this);
+					builder.setTitle("Sentence highlight");
+					String[] options = {"Save", "Undo", "Redo", "Cancel"};
+					builder.setItems(options, new DialogInterface.OnClickListener() {
+						@Override
+						public void onClick(DialogInterface dialog, int which) {
+							switch (which) {
+								case 0:
+									saveSentenceHighlights();
+									break;
+								case 1:
+									pageView.undoSentence();
+									break;
+								case 2:
+									pageView.redoSentence();
+									break;
+								case 3:
+									sentenceMode = false;
+									pageView.setSentenceMode(false);
+									((ImageButton)sentenceButton).setColorFilter(null);
+									break;
+							}
+						}
+					});
+					builder.show();
+				} else {
+					showSentenceColorPopup();
+				}
+			}
+		});
+
 		zoomButton = findViewById(R.id.zoom_button);
 		zoomButton.setOnClickListener(new View.OnClickListener() {
 			public void onClick(View v) {
@@ -406,6 +455,11 @@ public class DocumentActivity extends Activity
 		annotateButton = findViewById(R.id.annotate_button);
 		annotateButton.setOnClickListener(new View.OnClickListener() {
 			public void onClick(View v) {
+				if (sentenceMode) {
+					sentenceMode = false;
+					pageView.setSentenceMode(false);
+					((ImageButton)sentenceButton).setColorFilter(null);
+				}
 				if (annotateMode) {
 					AlertDialog.Builder builder = new AlertDialog.Builder(DocumentActivity.this);
 					builder.setTitle("Annotation");
@@ -589,6 +643,203 @@ public class DocumentActivity extends Activity
 					parent.setSystemGestureExclusionRects(Collections.singletonList(exclusion));
 				}
 			});
+	}
+
+	private void showSentenceColorPopup() {
+		if (selectionPopup != null)
+			selectionPopup.dismiss();
+
+		LinearLayout layout = new LinearLayout(this);
+		layout.setOrientation(LinearLayout.HORIZONTAL);
+		layout.setBackgroundColor(0xCCFFFFFF);
+		int padding = (int)(10 * displayDPI / 160);
+		layout.setPadding(padding, padding, padding, padding);
+
+		// Yellow, green, light blue, and orange. Orange is the extra highlighter
+		// beside the existing yellow and green, and it stays distinct from light blue.
+		final int[] colors = {0xFFFFFF00, 0xFF00FF00, 0xFF87CEFA, 0xFFFF9800};
+
+		for (int i = 0; i < colors.length; i++) {
+			final int color = colors[i];
+			TextView tv = new TextView(this);
+			tv.setGravity(Gravity.CENTER);
+			GradientDrawable gd = new GradientDrawable();
+			gd.setShape(GradientDrawable.OVAL);
+			gd.setColor(color);
+			int size = (int)(40 * displayDPI / 160);
+			gd.setSize(size, size);
+			tv.setBackground(gd);
+			LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+			lp.setMargins(padding, 0, padding, 0);
+			tv.setLayoutParams(lp);
+			tv.setOnClickListener(new View.OnClickListener() {
+				public void onClick(View v) {
+					sentenceAndroidColor = color;
+					sentenceMode = true;
+					pageView.setSentenceMode(true);
+					((ImageButton)sentenceButton).setColorFilter(color);
+					Toast.makeText(DocumentActivity.this, "Sentence highlight", Toast.LENGTH_SHORT).show();
+					selectionPopup.dismiss();
+				}
+			});
+			layout.addView(tv);
+		}
+
+		selectionPopup = new PopupWindow(layout, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		selectionPopup.setOutsideTouchable(true);
+		selectionPopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+		selectionPopup.showAtLocation(pageView, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, (int)(100 * displayDPI / 160));
+	}
+
+	public void onSentenceTap(final float x, final float y) {
+		if (!sentenceMode)
+			return;
+		final int color = sentenceAndroidColor;
+		worker.add(new Worker.Task() {
+			Quad[] quads;
+			public void work() {
+				Page page = doc.loadPage(currentPage);
+				StructuredText st = page.toStructuredText();
+				Matrix ctm;
+				if (fitPage)
+					ctm = AndroidDrawDevice.fitPage(page, canvasW, canvasH);
+				else
+					ctm = AndroidDrawDevice.fitPageWidth(page, canvasW);
+				Point p = new Point(x, y).transform(new Matrix(ctm).invert());
+				quads = sentenceQuadsAt(st, p);
+				st.destroy();
+				page.destroy();
+			}
+			public void run() {
+				if (!sentenceMode)
+					return;
+				if (quads == null || quads.length == 0) {
+					Toast.makeText(DocumentActivity.this, "No sentence there.", Toast.LENGTH_SHORT).show();
+					return;
+				}
+				pageView.addSentenceMark(quads, color);
+			}
+		});
+	}
+
+	private Quad[] sentenceQuadsAt(StructuredText st, Point p) {
+		StructuredText.TextBlock[] blocks = st.getBlocks();
+		if (blocks == null)
+			return null;
+		for (StructuredText.TextBlock block : blocks) {
+			if (block == null || block.lines == null)
+				continue;
+			ArrayList<StructuredText.TextChar> chars = new ArrayList<StructuredText.TextChar>();
+			for (StructuredText.TextLine line : block.lines) {
+				if (line == null || line.chars == null)
+					continue;
+				for (StructuredText.TextChar ch : line.chars)
+					if (ch != null)
+						chars.add(ch);
+			}
+			int hit = -1;
+			for (int i = 0; i < chars.size(); i++) {
+				Quad q = chars.get(i).quad;
+				if (q != null && q.contains(p)) {
+					hit = i;
+					break;
+				}
+			}
+			if (hit < 0)
+				continue;
+
+			int start = 0;
+			for (int i = hit - 1; i >= 0; i--) {
+				if (isSentenceBoundary(chars, i)) {
+					start = i + 1;
+					break;
+				}
+			}
+			int end = chars.size() - 1;
+			for (int i = hit; i < chars.size(); i++) {
+				if (isSentenceBoundary(chars, i)) {
+					end = i;
+					break;
+				}
+			}
+			while (start <= end && chars.get(start).isWhitespace())
+				start++;
+			while (end >= start && chars.get(end).isWhitespace() && !isSentencePunctuation(chars.get(end).c))
+				end--;
+			if (start > end)
+				return null;
+
+			ArrayList<Quad> quads = new ArrayList<Quad>();
+			for (int i = start; i <= end; i++) {
+				Quad q = chars.get(i).quad;
+				if (q != null && q.isValid())
+					quads.add(new Quad(q.ul_x, q.ul_y, q.ur_x, q.ur_y, q.ll_x, q.ll_y, q.lr_x, q.lr_y));
+			}
+			if (quads.isEmpty())
+				return null;
+			return quads.toArray(new Quad[0]);
+		}
+		return null;
+	}
+
+	private static boolean isSentencePunctuation(int c) {
+		return c == '.' || c == '!' || c == '?' || c == 0x3002 || c == 0xFF01 || c == 0xFF1F;
+	}
+
+	private static boolean isSentenceBoundary(ArrayList<StructuredText.TextChar> chars, int i) {
+		if (!isSentencePunctuation(chars.get(i).c))
+			return false;
+		int j = i + 1;
+		while (j < chars.size()) {
+			int n = chars.get(j).c;
+			if (n == '"' || n == '\'' || n == ')' || n == ']' || n == 0x201D || n == 0x2019)
+			{
+				j++;
+				continue;
+			}
+			if (n >= '0' && n <= '9')
+				return false;
+			return chars.get(j).isWhitespace();
+		}
+		return true;
+	}
+
+	protected void saveSentenceHighlights() {
+		final PageView.SentenceMark[] marks = pageView.getSentenceMarks();
+		if (marks == null) {
+			sentenceMode = false;
+			pageView.setSentenceMode(false);
+			((ImageButton)sentenceButton).setColorFilter(null);
+			return;
+		}
+
+		worker.add(new Worker.Task() {
+			public void work() {
+				PDFDocument pdf = doc.asPDF();
+				if (pdf != null) {
+					PDFPage page = (PDFPage) pdf.loadPage(currentPage);
+					for (PageView.SentenceMark mark : marks) {
+						PDFAnnotation annot = page.createAnnotation(PDFAnnotation.TYPE_HIGHLIGHT);
+						annot.setQuadPoints(mark.quads);
+						annot.setColor(new float[] {
+							Color.red(mark.color) / 255.0f,
+							Color.green(mark.color) / 255.0f,
+							Color.blue(mark.color) / 255.0f
+						});
+						annot.update();
+					}
+					page.update();
+					page.destroy();
+					saveDocument();
+				}
+			}
+			public void run() {
+				sentenceMode = false;
+				pageView.setSentenceMode(false);
+				((ImageButton)sentenceButton).setColorFilter(null);
+				loadPage();
+			}
+		});
 	}
 
 	protected void saveAnnotations() {
@@ -1121,6 +1372,12 @@ public class DocumentActivity extends Activity
 	}
 
 	public void onBackPressed() {
+		if (sentenceMode) {
+			sentenceMode = false;
+			pageView.setSentenceMode(false);
+			((ImageButton)sentenceButton).setColorFilter(null);
+			return;
+		}
 		if (annotateMode) {
 			annotateMode = false;
 			pageView.setAnnotateMode(false);
@@ -1256,8 +1513,10 @@ public class DocumentActivity extends Activity
 					layoutButton.setVisibility(View.VISIBLE);
 				else
 					zoomButton.setVisibility(View.VISIBLE);
-				if (doc.asPDF() != null)
+				if (doc.asPDF() != null) {
 					annotateButton.setVisibility(View.VISIBLE);
+					sentenceButton.setVisibility(View.VISIBLE);
+				}
 				loadPage();
 				loadOutline();
 			}
