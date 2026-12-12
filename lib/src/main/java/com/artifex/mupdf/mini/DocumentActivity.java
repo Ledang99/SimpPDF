@@ -491,6 +491,26 @@ public class DocumentActivity extends Activity
 
 					final int[] selectedColor = {Color.RED};
 
+					TextView black = new TextView(DocumentActivity.this);
+					black.setGravity(Gravity.CENTER);
+					GradientDrawable blackSwatch = new GradientDrawable();
+					blackSwatch.setShape(GradientDrawable.OVAL);
+					blackSwatch.setColor(Color.BLACK);
+					int swatchSize = (int)(40 * displayDPI / 160);
+					blackSwatch.setSize(swatchSize, swatchSize);
+					black.setBackground(blackSwatch);
+					LinearLayout.LayoutParams blackParams = new LinearLayout.LayoutParams(swatchSize, swatchSize);
+					blackParams.setMargins(0, 0, padding, 0);
+					black.setLayoutParams(blackParams);
+					black.setOnClickListener(new View.OnClickListener() {
+						@Override
+						public void onClick(View v) {
+							selectedColor[0] = Color.BLACK;
+							colorIndicator.setBackgroundColor(Color.BLACK);
+						}
+					});
+					controls.addView(black, 0);
+
 					spectrum.setOnColorSelectedListener(new ColorSpectrumView.OnColorSelectedListener() {
 						@Override
 						public void onColorSelected(int color) {
@@ -897,8 +917,8 @@ public class DocumentActivity extends Activity
 		int padding = (int)(10 * displayDPI / 160);
 		layout.setPadding(padding, padding, padding, padding);
 
-		final int[] colors = {0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF0000FF}; // Red, Yellow, Green, Blue
-		final float[][] colorValues = {{1,0,0}, {1,1,0}, {0,1,0}, {0,0,1}};
+		final int[] colors = {0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF0000FF, 0xFF000000}; // Red, Yellow, Green, Blue, Black
+		final float[][] colorValues = {{1,0,0}, {1,1,0}, {0,1,0}, {0,0,1}, {0,0,0}};
 
 		for (int i = 0; i < colors.length; i++) {
 			final int index = i;
